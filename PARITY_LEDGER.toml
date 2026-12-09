@@ -1,0 +1,1177 @@
+# PlaceholderAPI parity ledger for sunrise-papi.
+#
+# Upstream oracle: /tmp/upstream-papi (PlaceholderAPI 2.12.4-DEV, 27ec162) plus the first-party
+# Player (f7fb268), Server (d3093d3), Vault (111d2d0), Essentials (08f73fc) expansions and
+# NEZNAMY/TAB (0ea29f6) for the tab bridge.
+#
+# status: "done" | "partial" | "todo" | "platform"
+# coverage: done = 1, partial = 0.5, todo = 0, platform = 0
+# wave: 1 core engine | 2 expansions | 3 admin surface | 4 integration | 0 platform-only
+
+# ============================================================================
+# 1. Placeholder scanner (wave 1)
+# ============================================================================
+
+[[feature]]
+id = "parser.percent_closure"
+category = "parser"
+kind = "engine"
+upstream = "replacer/CharsReplacer.java:52-146"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["single-pass", "left-to-right", "lowercase-identifier", "params-preserve-case", "no-rescan"]
+tests = ["percent_basics", "percent_scanner_matches_upstream_table", "replacements_are_not_rescanned"]
+notes = "One left-to-right scan; head and tail are both '%'."
+
+[[feature]]
+id = "parser.bracket_closure"
+category = "parser"
+kind = "engine"
+upstream = "replacer/CharsReplacer.java, replacer/Replacer.java:37-45"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["brace-delimited", "no-relational-form"]
+tests = ["bracket_closure", "bracket_scanner_matches_upstream_table"]
+notes = "Identical algorithm with '{' / '}'."
+
+[[feature]]
+id = "parser.literal_passthrough"
+category = "parser"
+kind = "engine"
+upstream = "replacer/CharsReplacer.java:85-114"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["no-underscore-literal", "unmatched-tail-literal", "null-result-restores", "space-invalidates"]
+tests = ["literal_passthrough", "space_invalidation"]
+notes = "Space before the first '_' invalidates; the leading head is consumed and the scan resumes at start+1."
+
+[[feature]]
+id = "parser.identifier_lookup"
+category = "parser"
+kind = "engine"
+upstream = "replacer/CharsReplacer.java:116-127"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["root-locale-lowercase", "first-underscore-splits", "empty-identifier"]
+tests = ["percent_basics", "percent_scanner_matches_upstream_table"]
+notes = "Only the identifier is lowercased; parameters keep their original case."
+
+[[feature]]
+id = "parser.contains_checks"
+category = "parser"
+kind = "engine"
+upstream = "PlaceholderAPI.java:286-310"
+status = "done"
+weight = 1
+wave = 1
+semantics = ["two-delimiters", "no-validation"]
+tests = ["contains_checks", "contains_checks_are_presence_only"]
+notes = "Cheap presence checks, not validators."
+
+[[feature]]
+id = "parser.relational_scan"
+category = "parser"
+kind = "engine"
+upstream = "PlaceholderAPI.java:184-209"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["rel-prefix", "first-underscore-split", "index-gt-zero", "percent-only"]
+tests = ["relational_scan", "relational_scan_rules"]
+notes = "Regex is [%](rel_)([^%]+)[%]; identifier is lowercased, params are not."
+
+# ============================================================================
+# 2. Expansion contract (wave 1)
+# ============================================================================
+
+[[feature]]
+id = "expansion.trait_surface"
+category = "expansion"
+kind = "api"
+upstream = "expansion/PlaceholderExpansion.java:60-141"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["identifier", "author", "version", "name-default", "placeholders", "required-plugin", "persist"]
+tests = ["trait_surface_defaults_to_identifier"]
+notes = "Object-safe Expansion trait; defaults mirror upstream."
+
+[[feature]]
+id = "expansion.lifecycle_hooks"
+category = "expansion"
+kind = "api"
+upstream = "expansion/{Taskable,Cacheable,Cleanable}.java, LocalExpansionManager.java:294-345"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["start-after-register", "stop-on-unregister", "clear-on-unregister", "cleanup-on-quit"]
+tests = ["lifecycle_hooks_fire_in_order", "cancelling_hook_blocks_registration", "reload_keeps_persistent_expansions", "cleanup_fans_out_to_every_expansion"]
+notes = "Single flat trait with no-op defaults; registry invokes in upstream order."
+
+[[feature]]
+id = "expansion.configurable_defaults"
+category = "expansion"
+kind = "api"
+upstream = "expansion/Configurable.java, LocalExpansionManager.java:231-261"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["defaults-merge", "null-deletes-key", "save-on-change"]
+tests = ["configurable_defaults_fill_missing_and_delete_nulls", "defaults_fill_missing_only"]
+notes = "Merged into expansions.<identifier>.* before registration."
+
+[[feature]]
+id = "expansion.registration_gate"
+category = "expansion"
+kind = "api"
+upstream = "PlaceholderExpansion.java:138-141, LocalExpansionManager.java:221-270"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["required-plugin", "version-specific"]
+tests = ["required_plugin_gate_uses_enabled_plugins", "cancelling_hook_blocks_registration"]
+notes = "VersionSpecific is deprecated upstream; port the gate, not the Bukkit version type."
+
+[[feature]]
+id = "expansion.relational_interface"
+category = "expansion"
+kind = "api"
+upstream = "expansion/Relational.java:19-43"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["two-player-context", "params-raw"]
+tests = ["engine_relational_replaces_every_occurrence_indexed", "tab_relational"]
+notes = "Only relational expansion identifiers with a separator participate."
+
+[[feature]]
+id = "expansion.expansion_type"
+category = "expansion"
+kind = "api"
+upstream = "PlaceholderExpansion.java:37-56, :369-380"
+status = "done"
+weight = 1
+wave = 1
+semantics = ["internal", "external"]
+tests = ["external_duplicates_are_rejected_and_internal_replaces"]
+notes = "Metadata owned by the registry entry, not the expansion."
+
+[[feature]]
+id = "expansion.identity_semantics"
+category = "expansion"
+kind = "api"
+upstream = "PlaceholderExpansion.java:395-410"
+status = "platform"
+weight = 1
+wave = 0
+semantics = ["identifier-keyed"]
+tests = []
+notes = "Upstream equals() compares identifier+author+version. Rust keys the registry by identifier; no identity type needed."
+
+# ============================================================================
+# 3. Registry (wave 1)
+# ============================================================================
+
+[[feature]]
+id = "registry.case_insensitive_lookup"
+category = "registry"
+kind = "engine"
+upstream = "LocalExpansionManager.java:136-139"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["ascii-case-fold", "identifier-normalized"]
+tests = ["registration_and_lookup_are_case_insensitive", "registry_gates_and_case_insensitive_lookup"]
+notes = "All keys stored lowercased."
+
+[[feature]]
+id = "registry.external_duplicate_reject"
+category = "registry"
+kind = "engine"
+upstream = "LocalExpansionManager.java:225-229"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["external-cannot-override"]
+tests = ["external_duplicates_rejected_internal_replaces", "external_duplicates_are_rejected_and_internal_replaces"]
+notes = "Two external expansions may never share an identifier."
+
+[[feature]]
+id = "registry.internal_replacement"
+category = "registry"
+kind = "engine"
+upstream = "LocalExpansionManager.java:272-292"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["unregister-then-insert", "insert-under-lock"]
+tests = ["external_duplicates_rejected_internal_replaces", "external_duplicates_are_rejected_and_internal_replaces"]
+notes = "Aborts when the previous expansion refuses to unregister."
+
+[[feature]]
+id = "registry.unregister_semantics"
+category = "registry"
+kind = "engine"
+upstream = "LocalExpansionManager.java:320-346"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["remove-by-key", "events", "lifecycle"]
+tests = ["lifecycle_hooks_fire_in_order", "cancelling_hook_blocks_registration", "registry_gates_and_case_insensitive_lookup"]
+notes = "Returns false for an unknown identifier."
+
+[[feature]]
+id = "registry.reload_persist"
+category = "registry"
+kind = "engine"
+upstream = "LocalExpansionManager.java:388-397, PlaceholderAPIPlugin.java:206-219"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["persist-survives", "others-torn-down", "reload-config"]
+tests = ["persist_survives_reload", "reload_keeps_persistent_expansions"]
+notes = "TAB expansion relies on persist()."
+
+[[feature]]
+id = "registry.snapshot_reads"
+category = "registry"
+kind = "engine"
+upstream = "LocalExpansionManager.java:118-134"
+status = "done"
+weight = 1
+wave = 1
+semantics = ["immutable-snapshot", "sorted-output"]
+tests = ["registration_and_lookup_are_case_insensitive", "engine_list_apis_preserve_order"]
+notes = "list/info/dump read a snapshot, never a live handle."
+
+[[feature]]
+id = "registry.lookup_by_name"
+category = "registry"
+kind = "engine"
+upstream = "LocalExpansionManager.java:143-158"
+status = "done"
+weight = 1
+wave = 1
+semantics = ["case-insensitive-name"]
+tests = ["registry_gates_and_case_insensitive_lookup"]
+notes = "Linear scan over registered expansions."
+
+[[feature]]
+id = "registry.plugin_disable_cascade"
+category = "registry"
+kind = "engine"
+upstream = "LocalExpansionManager.java:476-489"
+status = "todo"
+weight = 2
+wave = 1
+semantics = ["unregister-on-provider-disable"]
+tests = ["disabling_provider_unregisters_dependents"]
+notes = "Sunrise equivalent: a mod/service lifecycle signal."
+
+# ============================================================================
+# 4. Resolution engine (wave 1)
+# ============================================================================
+
+[[feature]]
+id = "engine.percent_resolve"
+category = "engine"
+kind = "engine"
+upstream = "PlaceholderAPI.java:73-79"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["string", "list"]
+tests = ["engine_resolves_percent_and_bracket", "engine_list_apis_preserve_order"]
+notes = "Facade over the scanner with registry lookup."
+
+[[feature]]
+id = "engine.bracket_resolve"
+category = "engine"
+kind = "engine"
+upstream = "PlaceholderAPI.java:123-127"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["string", "list"]
+tests = ["engine_resolves_percent_and_bracket"]
+notes = "Same facade, bracket closure."
+
+[[feature]]
+id = "engine.relational_resolve"
+category = "engine"
+kind = "engine"
+upstream = "PlaceholderAPI.java:184-232"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["two-players", "list"]
+tests = ["engine_relational_replaces_every_occurrence_indexed"]
+notes = "Index-tracked replacement instead of replaceAll over accumulated output (documented divergence)."
+
+[[feature]]
+id = "engine.batch_lists"
+category = "engine"
+kind = "engine"
+upstream = "PlaceholderAPI.java:88-100, :143-155"
+status = "done"
+weight = 1
+wave = 1
+semantics = ["order-preserving"]
+tests = ["engine_list_apis_preserve_order"]
+notes = "Trivial once the string path exists."
+
+[[feature]]
+id = "engine.nested_depth_guard"
+category = "engine"
+kind = "engine"
+upstream = "NEZNAMY/TAB PlaceholderManagerImpl.detectPlaceholders + fixpoint loops"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["depth-budget", "cycle-detection"]
+tests = ["engine_nested_resolution_and_cycle_budget", "tab_replace_cycle_terminates"]
+notes = "Default budget 10; upstream leaves recursion to callers (TAB, server expansion)."
+
+[[feature]]
+id = "engine.boolean_config"
+category = "engine"
+kind = "engine"
+upstream = "PlaceholderAPIPlugin.java:91-102"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["boolean.true", "boolean.false"]
+tests = ["boolean_configuration_is_used_by_expansions"]
+notes = "Every expansion boolean goes through this."
+
+# ============================================================================
+# 5. Configuration and time (wave 1)
+# ============================================================================
+
+[[feature]]
+id = "config.file_schema"
+category = "config"
+kind = "engine"
+upstream = "src/main/resources/config.yml, PlaceholderAPIConfig.java:27-101"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["toml-native", "defaults", "unknown-keys-preserved"]
+tests = ["config_loads_shipped_schema_and_defaults", "config_partial_uses_code_defaults_and_ignores_unknowns", "config_roundtrips_through_toml", "config_loads_from_disk_and_reports_bad_types"]
+notes = "Sunrise config is TOML; the shipped YAML keys map 1:1."
+
+[[feature]]
+id = "config.boolean_strings"
+category = "config"
+kind = "engine"
+upstream = "PlaceholderAPIConfig.java:85-93"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["code-default-true-false", "file-default-yes-no"]
+tests = ["config_loads_shipped_schema_and_defaults", "boolean_configuration_is_used_by_expansions"]
+notes = "Code default is true/false; the shipped file overrides to yes/no."
+
+[[feature]]
+id = "config.date_format_validation"
+category = "config"
+kind = "engine"
+upstream = "PlaceholderAPIPlugin.java:104-113"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["fallback", "java-pattern"]
+tests = ["validation_flags_bad_date_and_sort"]
+notes = "Must be a Java SimpleDateFormat pattern, not strftime."
+
+[[feature]]
+id = "config.expansion_sections"
+category = "config"
+kind = "engine"
+upstream = "PlaceholderExpansion.java:204-330"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["scoped-get", "typed-getters"]
+tests = ["config_flattens_expansion_sections"]
+notes = "expansions.<identifier>.<key>."
+
+[[feature]]
+id = "config.cloud_sorting"
+category = "config"
+kind = "engine"
+upstream = "PlaceholderAPIConfig.java:61-73"
+status = "done"
+weight = 1
+wave = 1
+semantics = ["name", "author", "latest", "invalid-ignored"]
+tests = ["config_loads_shipped_schema_and_defaults", "validation_flags_bad_date_and_sort"]
+notes = "Invalid values skip sorting instead of erroring."
+
+[[feature]]
+id = "config.debug_flags"
+category = "config"
+kind = "engine"
+upstream = "PlaceholderAPIConfig.java:52-99"
+status = "done"
+weight = 1
+wave = 1
+semantics = ["debug", "check-updates", "cloud-enabled", "detect-malicious"]
+tests = ["config_loads_shipped_schema_and_defaults", "config_loads_from_disk_and_reports_bad_types"]
+notes = "JVM-specific flags are parsed for compatibility but only affect logs."
+
+[[feature]]
+id = "time.java_date_pattern"
+category = "time"
+kind = "engine"
+upstream = "PlaceholderAPIPlugin.java:104-113, Server TimeFormatter.java:41-70"
+status = "done"
+weight = 3
+wave = 1
+semantics = ["simple-date-format-subset", "locale", "zone"]
+tests = ["java_date_patterns", "java_date_pattern_rejects_unknown_letters", "epoch_and_common_patterns", "rejects_unknown_or_unterminated_patterns"]
+notes = "Support at least yyyy MM dd HH mm ss yy MMM and quoted literals."
+
+[[feature]]
+id = "time.duration_format"
+category = "time"
+kind = "engine"
+upstream = "util/TimeUtil.java:60-88, Server TimeFormatter.java:86-121"
+status = "done"
+weight = 2
+wave = 1
+semantics = ["d-h-m-s", "zero-omitted", "configurable-suffixes", "weeks"]
+tests = ["duration_helpers_match_timeutil", "server_duration_supports_weeks_and_suffixes", "durations"]
+notes = "Server formatter adds weeks and configurable suffixes."
+
+[[feature]]
+id = "time.remaining_units"
+category = "time"
+kind = "engine"
+upstream = "util/TimeUtil.java:34-56, util/TimeFormat.java"
+status = "done"
+weight = 1
+wave = 1
+semantics = ["days", "hours", "minutes", "seconds"]
+tests = ["duration_helpers_match_timeutil"]
+notes = "Used by countdown placeholders."
+
+[[feature]]
+id = "format.tablify"
+category = "format"
+kind = "engine"
+upstream = "util/Format.java:32-70"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["column-width", "left-align", "right-align"]
+tests = ["tablify_alignments"]
+notes = "Used by list/info output only."
+
+[[feature]]
+id = "msg.legacy_colors"
+category = "format"
+kind = "engine"
+upstream = "util/Msg.java:83-85"
+status = "todo"
+weight = 2
+wave = 3
+semantics = ["ampersand-codes", "strip-color"]
+tests = ["translate_ampersand", "strip_preserves_text"]
+notes = "No hex or MiniMessage here; sunrise-tab owns those."
+
+# ============================================================================
+# 6. Commands, dump, eCloud (waves 3)
+# ============================================================================
+
+[[feature]]
+id = "cmd.router_permissions"
+category = "commands"
+kind = "command"
+upstream = "commands/PlaceholderCommandRouter.java:50-110, PlaceholderCommand.java:46-52"
+status = "todo"
+weight = 3
+wave = 3
+semantics = ["subcommand-table", "permission-per-label", "unknown-command", "no-args-version"]
+tests = ["unknown_subcommand", "permission_denied", "no_args_runs_version"]
+notes = "Permission node format placeholderapi.<label>."
+
+[[feature]]
+id = "cmd.parse_variants"
+category = "commands"
+kind = "command"
+upstream = "commands/impl/local/CommandParse.java:51-140"
+status = "todo"
+weight = 3
+wave = 3
+semantics = ["parse", "bcparse", "cmdparse", "me", "null-target"]
+tests = ["parse_me_requires_player", "parse_null_target", "parse_unknown_player"]
+notes = "bcparse broadcasts, cmdparse dispatches as sender."
+
+[[feature]]
+id = "cmd.parserel"
+category = "commands"
+kind = "command"
+upstream = "commands/impl/local/CommandParse.java:142-197"
+status = "todo"
+weight = 2
+wave = 3
+semantics = ["two-online-targets", "no-null-target"]
+tests = ["parserel_requires_online", "parserel_output"]
+notes = "Targets must be online."
+
+[[feature]]
+id = "cmd.list"
+category = "commands"
+kind = "command"
+upstream = "commands/impl/local/CommandList.java:39-56"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["sorted", "ten-per-line", "empty-message"]
+tests = ["list_partitions_sorted"]
+notes = "Formatting parity: 10 identifiers per line."
+
+[[feature]]
+id = "cmd.info"
+category = "commands"
+kind = "command"
+upstream = "commands/impl/local/CommandInfo.java:36-90"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["status", "author", "version", "required-plugin", "placeholders"]
+tests = ["info_missing_identifier", "info_unknown_identifier"]
+notes = "Empty placeholder list omits the section."
+
+[[feature]]
+id = "cmd.reload"
+category = "commands"
+kind = "command"
+upstream = "commands/impl/local/CommandReload.java:36-44"
+status = "todo"
+weight = 2
+wave = 3
+semantics = ["safety-check-first", "config-reload", "expansion-reload"]
+tests = ["reload_preserves_persist_expansions"]
+notes = "Safety check becomes a no-op offline hook."
+
+[[feature]]
+id = "cmd.version_help"
+category = "commands"
+kind = "command"
+upstream = "commands/impl/local/{CommandVersion,CommandHelp}.java"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["static-text"]
+tests = ["version_and_help_render"]
+notes = "Copy the sentence structure minus eCloud references."
+
+[[feature]]
+id = "cmd.register_unregister"
+category = "commands"
+kind = "command"
+upstream = "commands/impl/local/{CommandExpansionRegister,CommandExpansionUnregister}.java"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["identifier-based", "not-found-errors"]
+tests = ["register_duplicate", "unregister_unknown"]
+notes = "No jar files in Sunrise: register by expansion identifier / mod id."
+
+[[feature]]
+id = "cmd.completions"
+category = "commands"
+kind = "command"
+upstream = "commands/PlaceholderCommandRouter.java:118-150, CommandParse.java:232-257"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["label-completion", "placeholder-completion"]
+tests = ["completion_filters_by_prefix"]
+notes = "Suggests expansion placeholders after %identifier_."
+
+[[feature]]
+id = "dump.payload"
+category = "diagnostics"
+kind = "command"
+upstream = "commands/impl/local/CommandDump.java:126-212"
+status = "todo"
+weight = 2
+wave = 3
+semantics = ["sorted-expansions", "plugins", "server-info", "utc-timestamp"]
+tests = ["dump_sorted_and_stable"]
+notes = "Payload only; returned as a string for logging/console."
+
+[[feature]]
+id = "dump.upload"
+category = "diagnostics"
+kind = "platform"
+upstream = "commands/impl/local/CommandDump.java:104-124"
+status = "platform"
+weight = 1
+wave = 0
+semantics = ["local-only"]
+tests = []
+notes = "Never POST user server data to a third-party paste service."
+
+[[feature]]
+id = "cloud.catalogue_model"
+category = "cloud"
+kind = "engine"
+upstream = "expansion/cloud/CloudExpansion.java, CloudExpansionManager.java:82-90"
+status = "todo"
+weight = 2
+wave = 3
+semantics = ["json-model", "installed-flag", "update-flag", "time-since-update"]
+tests = ["catalogue_deserialize", "update_flag"]
+notes = "Offline model; no HTTP in this crate."
+
+[[feature]]
+id = "cloud.sort"
+category = "cloud"
+kind = "engine"
+upstream = "configuration/ExpansionSort.java:30-46"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["name", "author", "latest-desc"]
+tests = ["sort_latest_desc", "sort_name"]
+notes = "LATEST is last_update descending."
+
+[[feature]]
+id = "cloud.pagination"
+category = "cloud"
+kind = "command"
+upstream = "commands/impl/cloud/{CommandECloudList,CommandECloudExpansionList}.java"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["page-size", "page-bounds"]
+tests = ["page_clamp", "page_size"]
+notes = "10 per page in upstream output."
+
+[[feature]]
+id = "cloud.local_cache"
+category = "cloud"
+kind = "engine"
+upstream = "CloudExpansionManager.java:120-270"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["file-codec", "stale-marker"]
+tests = ["cache_roundtrip"]
+notes = "Parsed through a CloudFetcher trait; tests use an in-memory double."
+
+[[feature]]
+id = "cloud.download_install"
+category = "cloud"
+kind = "platform"
+upstream = "CloudExpansionManager.java:276-300"
+status = "platform"
+weight = 1
+wave = 0
+semantics = ["mod-registry"]
+tests = []
+notes = "Artifacts arrive through the signed mod distribution, not PAPI downloads."
+
+[[feature]]
+id = "cloud.update_check"
+category = "cloud"
+kind = "engine"
+upstream = "LocalExpansionManager.java:306-313"
+status = "todo"
+weight = 1
+wave = 3
+semantics = ["version-compare", "external-only"]
+tests = ["update_flag_for_older_version"]
+notes = "Compares latest_version to the registered version."
+
+[[feature]]
+id = "security.malware_hashlist"
+category = "security"
+kind = "platform"
+upstream = "util/ExpansionSafetyCheck.java:40-95"
+status = "platform"
+weight = 2
+wave = 0
+semantics = ["no-jar-execution"]
+tests = []
+notes = "PAPI runs untrusted jars; Sunrise loads signed mods. Provenance replaces hash screening."
+
+# ============================================================================
+# 7. `player` expansion (wave 2)
+# ============================================================================
+
+[[feature]]
+id = "player.identity"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:167-196"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["name", "uuid", "displayname", "list_name", "custom_name", "server"]
+tests = ["player_name_offline", "player_display_name_fallback", "player_bridge_serves_offline_null_player_as_empty"]
+notes = "Served for offline targets via PlayerSnapshot."
+
+[[feature]]
+id = "player.offline_flags"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:172-205"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["has_played_before", "online", "whitelisted", "banned", "op", "first_played", "last_played", "formatted-dates"]
+tests = ["player_offline_flags", "player_join_dates_use_config_format"]
+notes = "Formatted variants use PapiConfig.date_format."
+
+[[feature]]
+id = "player.location"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:225-320"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["xyz", "yaw-pitch", "direction", "direction_xz", "biome", "biome_capitalized", "light_level", "world", "world_type", "block_underneath", "compass"]
+tests = ["player_coords_rounding", "player_direction_names_configurable", "player_compass_missing"]
+notes = "Direction labels come from player config defaults."
+
+[[feature]]
+id = "player.vitals"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:300-420"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["health", "health_rounded", "health_scale", "max_health", "absorption", "food_level", "saturation", "air", "remaining_air", "exp", "level", "total_exp", "exp_to_level"]
+tests = ["player_health_rounding", "player_exp_to_level"]
+notes = "Numeric formatting mirrors Java String.valueOf(double)."
+
+[[feature]]
+id = "player.inventory"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:196-230, :330-400"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["hand", "offhand", "armor-slots", "durability", "custom-model-data", "enchant-levels", "empty-slots"]
+tests = ["player_hand_empty", "player_armor_durability", "player_enchant_level"]
+notes = "ItemSnapshot carries everything; enchant keys are registry ids."
+
+[[feature]]
+id = "player.permissions_potions"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:205-225"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["has_permission_", "has_potioneffect_"]
+tests = ["player_permission_lookup"]
+notes = "Boolean rendering uses config strings."
+
+[[feature]]
+id = "player.state_flags"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:400-470"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["flying", "sneaking", "sprinting", "sleeping", "dead", "leashed", "vehicle", "conversing", "gamemode", "speeds"]
+tests = ["player_state_flags"]
+notes = "All booleans go through boolean config."
+
+[[feature]]
+id = "player.ping"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:100-108, :470-487"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["ping", "colored_ping", "targeted-ping", "thresholds"]
+tests = ["player_ping_thresholds"]
+notes = "Thresholds from ping_value.{medium,high}; colors from ping_color.*."
+
+[[feature]]
+id = "player.world_time"
+category = "expansions.player"
+kind = "expansion"
+upstream = "PlayerExpansion.java:420-460"
+status = "done"
+weight = 1
+wave = 2
+semantics = ["world_time", "12h", "24h", "time_offset", "weather_duration", "thunder_duration"]
+tests = ["player_world_time_formats"]
+notes = "12/24h use Java-style clock formatting."
+
+# ============================================================================
+# 8. `server` expansion (wave 2)
+# ============================================================================
+
+[[feature]]
+id = "server.counts"
+category = "expansions.server"
+kind = "expansion"
+upstream = "ServerExpansion.java:60-110"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["online", "max_players", "unique_joins", "has_whitelist", "online_world", "online_world_type"]
+tests = ["server_counts", "server_bridge_serves_counts_tps_and_time"]
+notes = "World filters use PlayerSnapshot.world / world_type."
+
+[[feature]]
+id = "server.tps"
+category = "expansions.server"
+kind = "expansion"
+upstream = "ServerExpansion.java:60-120, util/TpsFormatter.java:52-150"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["1-5-15", "round-cap-20", "star-over-20", "colors", "percent", "colored-percent"]
+tests = ["tps_round_and_cap", "tps_star_above_20", "tps_percent_clamp", "tps_color_thresholds"]
+notes = "Colors default low/medium/high; joins with section-sign gray comma."
+
+[[feature]]
+id = "server.ram_uptime"
+category = "expansions.server"
+kind = "expansion"
+upstream = "ServerExpansion.java:120-170"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["ram-mb", "uptime", "duration-format"]
+tests = ["server_ram_units", "server_uptime"]
+notes = "Values are MB."
+
+[[feature]]
+id = "server.version_chunks"
+category = "expansions.server"
+kind = "expansion"
+upstream = "ServerExpansion.java:170-220"
+status = "done"
+weight = 1
+wave = 2
+semantics = ["name", "variant", "version", "build", "version_full", "chunks", "entities"]
+tests = ["server_version_fields"]
+notes = "Populated by the server adapter."
+
+[[feature]]
+id = "server.time_countdown"
+category = "expansions.server"
+kind = "expansion"
+upstream = "ServerExpansion.java:220-255, util/TimeFormatter.java:130-190"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["time_pattern", "countdown", "countup", "bracket-args", "invalid-format"]
+tests = ["server_time_pattern", "countdown_past_is_zero", "countup_future_is_zero", "invalid_date_format"]
+notes = "Bracket placeholders are resolved inside the argument first."
+
+# ============================================================================
+# 9. `vault` expansion (wave 2)
+# ============================================================================
+
+[[feature]]
+id = "vault.economy_formatting"
+category = "expansions.vault"
+kind = "expansion"
+upstream = "Vault-Expansion EconomyHook.java:60-129"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["suffix-map", "three-significant-digits", "negative", "min-long-guard"]
+tests = ["vault_formatted_1200_is_1_2k", "vault_formatted_1000_is_1k", "vault_formatted_negative", "vault_min_long"]
+notes = "Defaults k/M/B/T/Q, configurable under formatting.*."
+
+[[feature]]
+id = "vault.balance_variants"
+category = "expansions.vault"
+kind = "expansion"
+upstream = "Vault-Expansion EconomyHook.java:96-129"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["default-decimals", "n-dp", "fixed", "commas", "invalid-dp"]
+tests = ["vault_balance_default_decimals", "vault_balance_dp", "vault_balance_invalid_dp", "vault_bridge_respects_fractional_digits"]
+notes = "Default decimals = max(2, fractionalDigits)."
+
+[[feature]]
+id = "vault.permission_groups"
+category = "expansions.vault"
+kind = "expansion"
+upstream = "Vault-Expansion PermissionHook.java:96-200"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["group", "rank", "groups", "hasgroup", "inprimarygroup", "haspermission"]
+tests = ["vault_group_lowercase", "vault_rank_capitalized", "vault_hasgroup", "vault_haspermission"]
+notes = "Backed by the PermissionProvider trait."
+
+[[feature]]
+id = "vault.prefix_suffix_meta"
+category = "expansions.vault"
+kind = "expansion"
+upstream = "Vault-Expansion PermissionHook.java:40-95, :120-160"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["rankprefix", "ranksuffix", "groupprefix", "groupsuffix", "playerprefix", "playersuffix", "invalid-index"]
+tests = ["vault_rank_prefix_walks_groups", "vault_invalid_index_message"]
+notes = "1-based group index; empty metadata -> empty string."
+
+[[feature]]
+id = "vault.register_gate"
+category = "expansions.vault"
+kind = "expansion"
+upstream = "Vault-Expansion VaultExpansion.java:56-83"
+status = "done"
+weight = 1
+wave = 2
+semantics = ["economy-or-permission"]
+tests = ["vault_registers_with_either_provider"]
+notes = "Registers when at least one provider is available."
+
+# ============================================================================
+# 10. `essentials` expansion (wave 2)
+# ============================================================================
+
+[[feature]]
+id = "essentials.baltop"
+category = "expansions.essentials"
+kind = "expansion"
+upstream = "Essentials-Expansion EssentialsExpansion.java:206-252"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["zero-based", "balance-variants", "player", "player_stripped", "rank", "out-of-range"]
+tests = ["essentials_baltop_zero_based", "essentials_baltop_out_of_range", "essentials_baltop_rank"]
+notes = "No top-level %essentials_balance% exists in 2.0.0."
+
+[[feature]]
+id = "essentials.flags"
+category = "expansions.essentials"
+kind = "expansion"
+upstream = "Essentials-Expansion EssentialsExpansion.java:267-315"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["afk", "afk_reason", "afk_count", "vanished", "godmode", "fly", "muted", "msg_ignore", "pm_recipient"]
+tests = ["essentials_afk_reason_color", "essentials_flags_boolean_strings"]
+notes = "Backed by EssentialsProvider."
+
+[[feature]]
+id = "essentials.homes"
+category = "expansions.essentials"
+kind = "expansion"
+upstream = "Essentials-Expansion EssentialsExpansion.java:380-408"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["home_name", "home_index", "coords-commas", "invalid-home"]
+tests = ["essentials_home_coords_format", "essentials_home_invalid"]
+notes = "Coordinates use #,### formatting."
+
+[[feature]]
+id = "essentials.kits"
+category = "expansions.essentials"
+kind = "expansion"
+upstream = "Essentials-Expansion EssentialsExpansion.java:321-379"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["last_use", "is_available", "time_until", "raw", "has_permission"]
+tests = ["essentials_kit_available", "essentials_kit_invalid"]
+notes = "raw_ prefix returns milliseconds."
+
+[[feature]]
+id = "essentials.world_time_worth"
+category = "expansions.essentials"
+kind = "expansion"
+upstream = "Essentials-Expansion EssentialsExpansion.java:311-314, :410-432"
+status = "done"
+weight = 1
+wave = 2
+semantics = ["world_date", "world_time", "world_time_24", "worth", "worth_material"]
+tests = ["essentials_world_time", "essentials_worth_missing"]
+notes = "Uses Essentials tick->clock helpers, not the server formatter."
+
+[[feature]]
+id = "essentials.jail_tp"
+category = "expansions.essentials"
+kind = "expansion"
+upstream = "Essentials-Expansion EssentialsExpansion.java:295-320"
+status = "done"
+weight = 1
+wave = 2
+semantics = ["jailed", "jailed_remaining", "tp_cooldown", "safe_online"]
+tests = ["essentials_tp_cooldown"]
+notes = "safe_online excludes vanished users."
+
+[[feature]]
+id = "essentials.register_gate"
+category = "expansions.essentials"
+kind = "expansion"
+upstream = "Essentials-Expansion EssentialsExpansion.java:161-165"
+status = "done"
+weight = 1
+wave = 2
+semantics = ["requires-plugin"]
+tests = ["builtins_skip_missing_providers", "required_plugin_gate_uses_enabled_plugins"]
+notes = "required_plugin = essentials."
+
+# ============================================================================
+# 11. `tab` bridge expansion (wave 2)
+# ============================================================================
+
+[[feature]]
+id = "tab.expansion_values"
+category = "expansions.tab"
+kind = "expansion"
+upstream = "NEZNAMY/TAB BukkitTabExpansion.java:40-115"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["prefix-suffix", "raw-variants", "customtabname", "scoreboard", "bossbar", "nametag-visibility"]
+tests = ["tab_prefixed_values", "tab_raw_values"]
+notes = "persist() = true; identifier tab."
+
+[[feature]]
+id = "tab.replace_nested"
+category = "expansions.tab"
+kind = "expansion"
+upstream = "NEZNAMY/TAB BukkitTabExpansion.java:82-99, :108-119"
+status = "done"
+weight = 3
+wave = 2
+semantics = ["fixpoint", "papi-then-tab", "cycle-budget"]
+tests = ["tab_replace_nested", "tab_replace_cycle_terminates"]
+notes = "Requires engine nested resolver."
+
+[[feature]]
+id = "tab.placeholder_bridge"
+category = "expansions.tab"
+kind = "expansion"
+upstream = "NEZNAMY/TAB BukkitTabExpansion.java:97-150"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["tab-engine-delegation", "relational", "missing-player-errors"]
+tests = ["tab_placeholder_bridge", "tab_relational"]
+notes = "Relational form passes viewer/target."
+
+# ============================================================================
+# 12. Sunrise integration (wave 4)
+# ============================================================================
+
+[[feature]]
+id = "integration.sunrise_tab"
+category = "integration"
+kind = "adapter"
+upstream = "sunrise-tab PlaceholderRegistry / PlaceholderKind"
+status = "todo"
+weight = 3
+wave = 4
+semantics = ["register-expansions-into-tab", "relational", "refresh-intervals"]
+tests = ["tab_registry_adapter"]
+notes = "tab_* expansion plus a bridge into TabProvider; no dependency cycle."
+
+[[feature]]
+id = "integration.sunrise_vault"
+category = "integration"
+kind = "adapter"
+upstream = "sunrise-vault Economy/Permission traits"
+status = "todo"
+weight = 3
+wave = 4
+semantics = ["economy-provider", "permission-provider"]
+tests = ["vault_adapter"]
+notes = "Blanket implementations over sunrise-vault traits behind a feature flag."
+
+[[feature]]
+id = "integration.sunrise_essentials"
+category = "integration"
+kind = "adapter"
+upstream = "sunrise-essentials economy/afk/kits/homes"
+status = "todo"
+weight = 2
+wave = 4
+semantics = ["essentials-provider"]
+tests = ["essentials_adapter"]
+notes = "Thin adapter; money is MoneyCents -> f64 at the boundary."
+
+[[feature]]
+id = "integration.builtin_wiring"
+category = "integration"
+kind = "adapter"
+upstream = "n/a (Sunrise crate assembly)"
+status = "done"
+weight = 2
+wave = 2
+semantics = ["register-builtins", "config-defaults", "engine-facade"]
+tests = ["builtins_register_all", "builtins_skip_missing_providers"]
+notes = "One function takes providers and returns a ready engine."
+
+# ============================================================================
+# 13. Platform-only mechanisms (wave 0)
+# ============================================================================
+
+[[feature]]
+id = "platform.jar_discovery"
+category = "platform"
+kind = "platform"
+upstream = "LocalExpansionManager.java:406-464, util/FileUtil.java"
+status = "platform"
+weight = 2
+wave = 0
+semantics = ["mod-registry"]
+tests = []
+notes = "No jars or classloaders; expansions are compiled-in or mod-registered."
+
+[[feature]]
+id = "platform.bukkit_events"
+category = "platform"
+kind = "platform"
+upstream = "LocalExpansionManager.java:277-296, :465-489"
+status = "platform"
+weight = 1
+wave = 0
+semantics = ["callback-hooks"]
+tests = []
+notes = "Modelled as registration callbacks and lifecycle signals."
+
+[[feature]]
+id = "platform.scheduler"
+category = "platform"
+kind = "platform"
+upstream = "scheduler/**"
+status = "platform"
+weight = 1
+wave = 0
+semantics = ["tick-driven"]
+tests = []
+notes = "Refresh scheduling is the caller's tick loop; this crate is pure."
+
+[[feature]]
+id = "platform.adventure_replacer_flag"
+category = "platform"
+kind = "platform"
+upstream = "PlaceholderAPIConfig.java:57, :94"
+status = "platform"
+weight = 1
+wave = 0
+semantics = ["dead-config"]
+tests = []
+notes = "No call sites in 2.12.4-DEV; parsed for compatibility only."
