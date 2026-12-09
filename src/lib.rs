@@ -34,12 +34,38 @@ pub struct PlayerRef {
     pub name: String,
 }
 
+pub const fn to_sdk_player_id(id: PlayerId) -> sunrise_plugin_sdk::identity::PlayerId {
+    sunrise_plugin_sdk::identity::PlayerId::new(id)
+}
+
+pub const fn from_sdk_player_id(id: sunrise_plugin_sdk::identity::PlayerId) -> PlayerId {
+    id.as_u128()
+}
+
 impl PlayerRef {
     pub fn new(id: PlayerId, name: impl Into<String>) -> Self {
         Self {
             id,
             name: name.into(),
         }
+    }
+}
+
+impl From<sunrise_plugin_sdk::identity::PlayerRef> for PlayerRef {
+    fn from(value: sunrise_plugin_sdk::identity::PlayerRef) -> Self {
+        Self {
+            id: value.id.as_u128(),
+            name: value.name,
+        }
+    }
+}
+
+impl From<PlayerRef> for sunrise_plugin_sdk::identity::PlayerRef {
+    fn from(value: PlayerRef) -> Self {
+        Self::new(
+            sunrise_plugin_sdk::identity::PlayerId::new(value.id),
+            value.name,
+        )
     }
 }
 

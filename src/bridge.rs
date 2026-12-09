@@ -45,6 +45,38 @@ pub trait PermissionProvider: Send + Sync {
     fn has(&self, player: &PlayerRef, node: &str) -> bool;
 }
 
+/// Adapter exposing any `sunrise_plugin_sdk::permission::PermissionProvider` to `sunrise-papi`.
+pub struct SdkPermissionProvider<P>(pub P);
+
+impl<P: sunrise_plugin_sdk::permission::PermissionProvider> PermissionProvider
+    for SdkPermissionProvider<P>
+{
+    fn primary_group(&self, _player: &PlayerRef) -> Option<String> {
+        None
+    }
+
+    fn group_prefix(&self, _group: &str) -> Option<String> {
+        None
+    }
+
+    fn group_suffix(&self, _group: &str) -> Option<String> {
+        None
+    }
+
+    fn player_prefix(&self, _player: &PlayerRef) -> Option<String> {
+        None
+    }
+
+    fn player_suffix(&self, _player: &PlayerRef) -> Option<String> {
+        None
+    }
+
+    fn has(&self, player: &PlayerRef, node: &str) -> bool {
+        self.0
+            .has_permission(crate::to_sdk_player_id(player.id), node)
+    }
+}
+
 /// A named Essentials home.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HomeEntry {
@@ -120,4 +152,29 @@ pub trait TabProvider: Send + Sync {
         target: Option<&PlayerSnapshot>,
         placeholder: &str,
     ) -> String;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sunrise_plugin_sdk::permission::{MapPermissionProvider, Tristate};
+
+    #[test]
+    fn sdk_permission_provider_bridges_checks_and_player_ref() {
+        let player = PlayerRef::new(42, "Alex");
+        let sdk_ref: sunrise_plugin_sdk::identity::PlayerRef = player.clone().into();
+        assert_eq!(PlayerRef::from(sdk_ref), player);
+
+        let mut map = MapPermissionProvider::new();
+        map.set(
+            crate::to_sdk_player_id(player.id),
+            "papi.admin",
+            Tristate::True,
+        );
+        let bridge = SdkPermissionProvider(map);
+
+        assert!(bridge.has(&player, "papi.admin"));
+        assert!(!bridge.has(&player, "papi.other"));
+        assert_eq!(bridge.primary_group(&player), None);
+    }
 }

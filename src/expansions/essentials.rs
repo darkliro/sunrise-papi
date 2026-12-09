@@ -310,19 +310,7 @@ fn suffix_essentials(value: f64, config: &PapiConfig) -> String {
 }
 
 fn translate_colors(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        if ch == '&' && chars.peek().is_some() {
-            out.push('§');
-            out.push(chars.next().unwrap_or('&'));
-        } else {
-            out.push(ch);
-        }
-    }
-
-    out
+    sunrise_plugin_sdk::text::translate_alternate_color_codes('&', text)
 }
 
 #[cfg(test)]

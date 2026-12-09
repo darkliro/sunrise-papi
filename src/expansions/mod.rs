@@ -126,18 +126,7 @@ pub(crate) fn world_clock_12(ticks: i64) -> String {
 
 /// Strip legacy `&`/`§` colour codes (Essentials' `nickname_stripped`).
 pub(crate) fn strip_colors(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        if (ch == '&' || ch == '§') && chars.peek().is_some() {
-            chars.next();
-        } else {
-            out.push(ch);
-        }
-    }
-
-    out
+    sunrise_plugin_sdk::text::strip_color_codes(text)
 }
 
 #[cfg(test)]
