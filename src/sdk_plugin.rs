@@ -3,12 +3,15 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
+use sunrise_plugin_sdk::plugin::ServiceRegistry;
 use sunrise_plugin_sdk::prelude::{
     ArgSpec, ArgumentType, Attribute, CURRENT_API_VERSION, CommandContext, CommandResult,
     CommandSpec, Component, Player, PlayerId as SdkPlayerId, Plugin, PluginContext, PluginMeta,
     SdkResult, ServerContext, ServerStatus,
 };
+use sunrise_plugin_sdk::world_services::PlaceholderResolver;
 
+use crate::bridge::SdkEconomyProvider;
 use crate::engine::PlaceholderEngine;
 use crate::expansions::{BuiltinProviders, register_builtins};
 use crate::registry::PapiRegistry;
@@ -38,7 +41,7 @@ impl Default for PapiService {
 impl PapiService {
     pub fn new() -> Self {
         let registry = Arc::new(PapiRegistry::new());
-        let (config, engine) = build_state(&registry);
+        let (config, engine) = build_state(&registry, BuiltinProviders::default());
         Self {
             registry,
             state: RwLock::new(ServiceState { config, engine }),
@@ -74,8 +77,13 @@ impl PapiService {
 
     /// Rebuild the built-in expansions and engine; returns how many are registered.
     pub fn reload(&self) -> usize {
+        self.reload_with_providers(BuiltinProviders::default())
+    }
+
+    /// Rebuild using providers discovered from the host service registry.
+    pub fn reload_with_providers(&self, providers: BuiltinProviders) -> usize {
         self.registry.unregister_all_non_persistent();
-        let (config, engine) = build_state(&self.registry);
+        let (config, engine) = build_state(&self.registry, providers);
         let mut state = match self.state.write() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -85,14 +93,62 @@ impl PapiService {
     }
 }
 
-fn build_state(registry: &Arc<PapiRegistry>) -> (Arc<PapiConfig>, Arc<PlaceholderEngine>) {
+/// Discovers host services that back PAPI's built-in expansions.
+pub fn providers_from(services: &ServiceRegistry) -> BuiltinProviders {
+    let mut providers = BuiltinProviders::default();
+    if let Some(economy) =
+        services.get::<Arc<dyn sunrise_plugin_sdk::world_services::EconomyProvider>>()
+    {
+        providers.economy = Some(Arc::new(SdkEconomyProvider(economy.as_ref().clone())));
+    }
+    providers
+}
+
+/// `PlaceholderResolver` backed by this plugin's engine, so peer plugins can resolve `%...%`.
+struct PapiResolver {
+    service: Arc<PapiService>,
+}
+
+impl PlaceholderResolver for PapiResolver {
+    fn resolve(&self, player: Option<SdkPlayerId>, input: &str) -> String {
+        let server = ServerSnapshot::default();
+        let snapshot = player.map(player_snapshot_from_id);
+        self.service.resolve(&server, snapshot.as_ref(), input)
+    }
+}
+
+fn player_snapshot_from_id(id: SdkPlayerId) -> PlayerSnapshot {
+    let raw = id.as_u128();
+    PlayerSnapshot {
+        id: raw,
+        uuid: canonical_uuid(raw),
+        ..PlayerSnapshot::default()
+    }
+}
+
+fn canonical_uuid(raw: u128) -> String {
+    let hex = format!("{raw:032x}");
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+fn build_state(
+    registry: &Arc<PapiRegistry>,
+    providers: BuiltinProviders,
+) -> (Arc<PapiConfig>, Arc<PlaceholderEngine>) {
     let mut config = PapiConfig::default();
     let enabled = BTreeSet::new();
     let context = RegistrationContext {
         enabled_plugins: &enabled,
         server_version: env!("CARGO_PKG_VERSION"),
     };
-    register_builtins(registry, &mut config, &context, BuiltinProviders::default());
+    register_builtins(registry, &mut config, &context, providers);
     let config = Arc::new(config);
     let engine = Arc::new(PlaceholderEngine::new(
         Arc::clone(registry),
@@ -139,6 +195,17 @@ impl Plugin for PapiPlugin {
             self.service = Arc::new(PapiService::new());
         }
         ctx.register_service(Arc::clone(&self.service))?;
+        let providers = providers_from(ctx.server().services());
+        self.service.reload_with_providers(providers);
+        let resolver: Arc<dyn PlaceholderResolver> = Arc::new(PapiResolver {
+            service: Arc::clone(&self.service),
+        });
+        if let Err(error) = ctx.register_service(Arc::new(resolver)) {
+            ctx.logger().warn(
+                Self::NAME,
+                &format!("placeholder resolver service not registered: {error}"),
+            );
+        }
         register_commands(ctx, Arc::clone(&self.service))
     }
 
@@ -182,7 +249,7 @@ fn handle_command(
         ))),
         Some("reload") => CommandResult::Ok(Some(format!(
             "sunrise-papi: reloaded {} expansions",
-            service.reload()
+            service.reload_with_providers(providers_from(server.services()))
         ))),
         Some("info") => {
             let Some(identifier) = command.args.get(1) else {

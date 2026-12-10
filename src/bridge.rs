@@ -7,6 +7,8 @@
 //!
 //! All traits are object-safe and thread-safe; expansions hold `Arc<dyn ...>`.
 
+use std::sync::Arc;
+
 use crate::{PlayerRef, PlayerSnapshot, Position};
 
 /// `Vault` economy (`net.milkbowl.vault.economy.Economy`).
@@ -152,6 +154,19 @@ pub trait TabProvider: Send + Sync {
         target: Option<&PlayerSnapshot>,
         placeholder: &str,
     ) -> String;
+}
+
+/// Adapter exposing a registered `sunrise-plugin-sdk` economy service to PAPI expansions.
+pub struct SdkEconomyProvider(pub Arc<dyn sunrise_plugin_sdk::world_services::EconomyProvider>);
+
+impl EconomyProvider for SdkEconomyProvider {
+    fn balance(&self, player: &PlayerRef) -> f64 {
+        self.0.balance(crate::to_sdk_player_id(player.id))
+    }
+
+    fn fractional_digits(&self) -> i32 {
+        2
+    }
 }
 
 #[cfg(test)]

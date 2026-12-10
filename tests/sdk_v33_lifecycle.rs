@@ -233,3 +233,62 @@ fn papi_plugin_can_be_enabled_again_after_disable() -> SdkResult<()> {
     assert_eq!(parsed, "0");
     Ok(())
 }
+
+struct FixedEconomy;
+
+impl sunrise_plugin_sdk::world_services::EconomyProvider for FixedEconomy {
+    fn currency_name(&self) -> &str {
+        "coins"
+    }
+
+    fn balance(&self, _player: PlayerId) -> f64 {
+        42.0
+    }
+
+    fn deposit(&self, _player: PlayerId, amount: f64) -> SdkResult<f64> {
+        Ok(amount)
+    }
+
+    fn withdraw(&self, _player: PlayerId, amount: f64) -> SdkResult<f64> {
+        Ok(amount)
+    }
+
+    fn has(&self, _player: PlayerId, amount: f64) -> bool {
+        amount <= 42.0
+    }
+}
+
+#[test]
+fn discovers_sdk_services_and_publishes_placeholder_resolver() -> SdkResult<()> {
+    let world = WorldId::new("overworld")?;
+    let player = PlayerId::new(7);
+    let spawn = Location::at(world, 0.0, 64.0, 0.0);
+    let mut host = LiveServerHost::new();
+    host.server_mut()
+        .add_player(MockPlayer::new(player, "Steve", spawn));
+    let owner = host.service_owner("papi-tests");
+    let economy: Arc<dyn sunrise_plugin_sdk::world_services::EconomyProvider> =
+        Arc::new(FixedEconomy);
+    host.services_mut().register(owner, Arc::new(economy))?;
+
+    let mut manager = PluginManager::new();
+    manager.register(Box::new(PapiPlugin::new()))?;
+    manager.enable_all(&mut host)?;
+
+    let list = console_message(&mut host, "/papi list");
+    assert!(list.contains("vault"), "{list}");
+    let actor = player_actor(player, "Steve");
+    assert_eq!(
+        message(&mut host, &actor, "/papi parse %vault_eco_balance%"),
+        "42.00"
+    );
+
+    let resolver = host
+        .services()
+        .require::<Arc<dyn sunrise_plugin_sdk::world_services::PlaceholderResolver>>()?;
+    assert_eq!(
+        resolver.resolve(Some(PlayerId::new(7)), "%player_uuid%"),
+        "00000000-0000-0000-0000-000000000007"
+    );
+    Ok(())
+}
