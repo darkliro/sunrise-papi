@@ -1,11 +1,16 @@
 //! End-to-end lifecycle test for `sunrise-papi` as an SDK v3.3.0 plugin.
 
+use std::sync::Arc;
+
 use sunrise_papi::sdk_plugin::{PapiPlugin, PapiService};
 use sunrise_plugin_sdk::actor::{CommandActor, VecMessageSink};
 use sunrise_plugin_sdk::error::SdkResult;
+use sunrise_plugin_sdk::identity::{PlayerId, PlayerRef};
 use sunrise_plugin_sdk::live_host::LiveServerHost;
 use sunrise_plugin_sdk::manager::{PluginManager, PluginState};
+use sunrise_plugin_sdk::player::MockPlayer;
 use sunrise_plugin_sdk::plugin::CommandResult;
+use sunrise_plugin_sdk::prelude::{Component, Location, ServerStatus, WorldId};
 
 fn dispatch(
     host: &mut LiveServerHost,
@@ -19,13 +24,20 @@ fn dispatch(
     (result, sink.messages().to_vec())
 }
 
-fn console_message(host: &mut LiveServerHost, line: &str) -> String {
-    let actor = CommandActor::console();
-    let (result, _) = dispatch(host, &actor, line);
+fn message(host: &mut LiveServerHost, actor: &CommandActor, line: &str) -> String {
+    let (result, _) = dispatch(host, actor, line);
     match result {
         Ok(CommandResult::Ok(Some(message))) => message,
         other => panic!("{line} did not return a message: {other:?}"),
     }
+}
+
+fn console_message(host: &mut LiveServerHost, line: &str) -> String {
+    message(host, &CommandActor::console(), line)
+}
+
+fn player_actor(id: PlayerId, name: &str) -> CommandActor {
+    CommandActor::player(PlayerRef::new(id, name), None)
 }
 
 #[test]
@@ -57,6 +69,14 @@ fn papi_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
     let alias = console_message(&mut host, "/placeholderapi parse %server_max_players%");
     assert_eq!(alias, "0");
 
+    let version = console_message(&mut host, "/papi version");
+    assert!(version.contains("sunrise-papi"), "{version}");
+    assert!(version.contains("sunrise-plugin-sdk 3."), "{version}");
+
+    let help = console_message(&mut host, "/papi help");
+    assert!(help.contains("/papi reload"), "{help}");
+    assert!(help.contains("/papi bcparse"), "{help}");
+
     manager.disable_all(&mut host)?;
     assert_eq!(
         manager.state(PapiPlugin::NAME),
@@ -64,6 +84,129 @@ fn papi_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
     );
     assert!(host.services().is_empty());
     assert!(host.services().get::<PapiService>().is_none());
+    assert_eq!(host.commands().command_count(), 0);
+    assert_eq!(host.event_bus().listener_count(), 0);
+    assert!(host.folia().folia_handle().is_empty());
+    assert!(!service.registry().is_registered("player"));
+    assert!(!service.registry().is_registered("server"));
+    Ok(())
+}
+
+#[test]
+fn papi_resolves_live_player_and_server_state() -> SdkResult<()> {
+    let mut manager = PluginManager::new();
+    manager.register(Box::new(PapiPlugin::new()))?;
+
+    let mut host = LiveServerHost::new();
+    manager.enable_all(&mut host)?;
+
+    let id = PlayerId::from_bytes([1; 16]);
+    let world = WorldId::new("world")?;
+    host.server_mut().add_player(MockPlayer::new(
+        id,
+        "Steve",
+        Location::at(world.clone(), 1.0, 64.0, 2.0),
+    ));
+    let actor = player_actor(id, "Steve");
+
+    assert_eq!(
+        message(&mut host, &actor, "/papi parse %player_name%"),
+        "Steve"
+    );
+    assert_eq!(
+        message(&mut host, &actor, "/papi parse %player_uuid%"),
+        id.to_string()
+    );
+    assert_eq!(
+        message(&mut host, &actor, "/papi parse %player_world%"),
+        "world"
+    );
+    assert_eq!(
+        message(&mut host, &actor, "/papi parse %player_health%"),
+        "20.0"
+    );
+    assert_eq!(
+        message(&mut host, &actor, "/papi parse %player_food_level%"),
+        "20"
+    );
+    assert_eq!(
+        message(&mut host, &actor, "/papi parse %server_online%"),
+        "1"
+    );
+
+    // Console can target an online player by name; `--null` drops the player context.
+    let console = CommandActor::console();
+    assert_eq!(
+        message(&mut host, &console, "/papi parse Steve %player_name%"),
+        "Steve"
+    );
+    assert_eq!(
+        message(&mut host, &console, "/papi parse --null %player_name%"),
+        ""
+    );
+
+    let owner = host.service_owner("papi-tests");
+    host.services_mut().register(
+        owner,
+        Arc::new(ServerStatus {
+            tps: [19.5, 19.0, 18.5],
+            mspt: 10.0,
+            max_players: 100,
+            online_players: 1,
+            motd: Component::text("Sunrise"),
+        }),
+    )?;
+    assert_eq!(
+        message(&mut host, &console, "/papi parse %server_tps_1%"),
+        "19.5"
+    );
+    assert_eq!(
+        message(&mut host, &console, "/papi parse %server_max_players%"),
+        "100"
+    );
+    Ok(())
+}
+
+#[test]
+fn papi_bcparse_broadcasts_and_reload_rebuilds() -> SdkResult<()> {
+    let mut manager = PluginManager::new();
+    manager.register(Box::new(PapiPlugin::new()))?;
+
+    let mut host = LiveServerHost::new();
+    manager.enable_all(&mut host)?;
+
+    let id = PlayerId::from_bytes([2; 16]);
+    let world = WorldId::new("overworld")?;
+    host.server_mut().add_player(MockPlayer::new(
+        id,
+        "Alex",
+        Location::at(world, 0.0, 70.0, 0.0),
+    ));
+
+    let console = CommandActor::console();
+    let (result, _) = dispatch(&mut host, &console, "/papi bcparse Alex %player_name%");
+    assert_eq!(result?, CommandResult::Ok(None));
+    let broadcast = host
+        .server()
+        .broadcasts()
+        .last()
+        .map(Component::to_plain_text)
+        .unwrap_or_default();
+    assert_eq!(broadcast, "Alex");
+
+    let reload = console_message(&mut host, "/papi reload");
+    assert!(reload.contains("reloaded 2 expansions"), "{reload}");
+
+    let service = host.services().require::<PapiService>()?;
+    assert!(service.registry().is_registered("player"));
+    assert!(service.registry().is_registered("server"));
+    assert_eq!(
+        message(&mut host, &console, "/papi parse %server_online%"),
+        "1"
+    );
+
+    manager.disable_all(&mut host)?;
+    assert!(host.services().is_empty());
     assert_eq!(host.commands().command_count(), 0);
     assert_eq!(host.event_bus().listener_count(), 0);
     assert!(host.folia().folia_handle().is_empty());

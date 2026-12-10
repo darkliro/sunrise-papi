@@ -1,24 +1,32 @@
 //! `sunrise-plugin-sdk` v3.3.0 host binding for the placeholder engine.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use sunrise_plugin_sdk::prelude::{
-    ArgSpec, ArgumentType, CommandContext, CommandResult, CommandSpec, Plugin, PluginContext,
-    PluginMeta, SdkResult,
+    ArgSpec, ArgumentType, Attribute, CURRENT_API_VERSION, CommandContext, CommandResult,
+    CommandSpec, Component, Player, PlayerId as SdkPlayerId, Plugin, PluginContext, PluginMeta,
+    SdkResult, ServerContext, ServerStatus,
 };
 
 use crate::engine::PlaceholderEngine;
 use crate::expansions::{BuiltinProviders, register_builtins};
 use crate::registry::PapiRegistry;
-use crate::{PapiConfig, PlayerSnapshot, RegistrationContext, ServerSnapshot};
+use crate::{PapiConfig, PlayerSnapshot, Position, RegistrationContext, ServerSnapshot};
 
-/// Expansion registry, configuration and resolution engine installed as a shared service.
-#[derive(Clone)]
-pub struct PapiService {
-    registry: Arc<PapiRegistry>,
+const SERVER_NAME: &str = "Sunrise";
+const SERVER_VARIANT: &str = "sunrise";
+const MAX_HEALTH_FALLBACK: f64 = 20.0;
+
+struct ServiceState {
     config: Arc<PapiConfig>,
     engine: Arc<PlaceholderEngine>,
+}
+
+/// Expansion registry, configuration and resolution engine installed as a shared service.
+pub struct PapiService {
+    registry: Arc<PapiRegistry>,
+    state: RwLock<ServiceState>,
 }
 
 impl Default for PapiService {
@@ -30,27 +38,10 @@ impl Default for PapiService {
 impl PapiService {
     pub fn new() -> Self {
         let registry = Arc::new(PapiRegistry::new());
-        let mut config = PapiConfig::default();
-        let enabled = BTreeSet::new();
-        let context = RegistrationContext {
-            enabled_plugins: &enabled,
-            server_version: env!("CARGO_PKG_VERSION"),
-        };
-        register_builtins(
-            &registry,
-            &mut config,
-            &context,
-            BuiltinProviders::default(),
-        );
-        let config = Arc::new(config);
-        let engine = Arc::new(PlaceholderEngine::new(
-            Arc::clone(&registry),
-            Arc::clone(&config),
-        ));
+        let (config, engine) = build_state(&registry);
         Self {
             registry,
-            config,
-            engine,
+            state: RwLock::new(ServiceState { config, engine }),
         }
     }
 
@@ -58,8 +49,15 @@ impl PapiService {
         &self.registry
     }
 
-    pub fn config(&self) -> &Arc<PapiConfig> {
-        &self.config
+    pub fn config(&self) -> Arc<PapiConfig> {
+        Arc::clone(&self.read_state().config)
+    }
+
+    fn read_state(&self) -> RwLockReadGuard<'_, ServiceState> {
+        match self.state.read() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
     }
 
     /// Resolve percent placeholders with the shared engine.
@@ -69,8 +67,38 @@ impl PapiService {
         player: Option<&PlayerSnapshot>,
         text: &str,
     ) -> String {
-        self.engine.set_placeholders(server, player, text)
+        self.read_state()
+            .engine
+            .set_placeholders(server, player, text)
     }
+
+    /// Rebuild the built-in expansions and engine; returns how many are registered.
+    pub fn reload(&self) -> usize {
+        self.registry.unregister_all_non_persistent();
+        let (config, engine) = build_state(&self.registry);
+        let mut state = match self.state.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *state = ServiceState { config, engine };
+        self.registry.identifiers().len()
+    }
+}
+
+fn build_state(registry: &Arc<PapiRegistry>) -> (Arc<PapiConfig>, Arc<PlaceholderEngine>) {
+    let mut config = PapiConfig::default();
+    let enabled = BTreeSet::new();
+    let context = RegistrationContext {
+        enabled_plugins: &enabled,
+        server_version: env!("CARGO_PKG_VERSION"),
+    };
+    register_builtins(registry, &mut config, &context, BuiltinProviders::default());
+    let config = Arc::new(config);
+    let engine = Arc::new(PlaceholderEngine::new(
+        Arc::clone(registry),
+        Arc::clone(&config),
+    ));
+    (config, engine)
 }
 
 /// First-party PlaceholderAPI plugin; owns the engine service and the `/papi` command.
@@ -124,21 +152,38 @@ fn register_commands(ctx: &mut PluginContext<'_>, service: Arc<PapiService>) -> 
     let spec = CommandSpec::new("papi")
         .alias("placeholderapi")
         .description("Inspect and resolve PlaceholderAPI placeholders")
-        .usage("/papi <list|info|parse> [arguments]")
-        .arg(ArgSpec::optional("action").with_suggestions(["list", "info", "parse"]))
+        .usage("/papi <list|info|parse|bcparse|reload|version|help> [arguments]")
+        .arg(ArgSpec::optional("action").with_suggestions([
+            "list", "info", "parse", "bcparse", "reload", "version", "help",
+        ]))
         .arg(ArgSpec::optional("arguments").with_type(ArgumentType::GreedyString));
 
     ctx.register_command(
         spec,
-        Box::new(move |command, _server, _sink| handle_command(&service, command)),
+        Box::new(move |command, server, _sink| handle_command(&service, command, server)),
     )
 }
 
-fn handle_command(service: &PapiService, command: &CommandContext<'_>) -> CommandResult {
+fn handle_command(
+    service: &PapiService,
+    command: &CommandContext<'_>,
+    server: &mut dyn ServerContext,
+) -> CommandResult {
     let action = command.args.first().map(|value| value.to_ascii_lowercase());
 
     match action.as_deref() {
         None | Some("list") => CommandResult::Ok(Some(list_expansions(service))),
+        Some("help") => CommandResult::Ok(Some(help_text())),
+        Some("version") => CommandResult::Ok(Some(format!(
+            "sunrise-papi {} (sunrise-plugin-sdk {}.{})",
+            env!("CARGO_PKG_VERSION"),
+            CURRENT_API_VERSION.major,
+            CURRENT_API_VERSION.minor,
+        ))),
+        Some("reload") => CommandResult::Ok(Some(format!(
+            "sunrise-papi: reloaded {} expansions",
+            service.reload()
+        ))),
         Some("info") => {
             let Some(identifier) = command.args.get(1) else {
                 return CommandResult::Usage("/papi info <identifier>".to_owned());
@@ -155,17 +200,128 @@ fn handle_command(service: &PapiService, command: &CommandContext<'_>) -> Comman
                 expansion.placeholders().len(),
             )))
         }
-        Some("parse") => {
-            let text = command.args.get(1..).unwrap_or_default().join(" ");
-            if text.is_empty() {
-                return CommandResult::Usage("/papi parse <text>".to_owned());
+        Some("parse") => match resolve_request(service, command, server) {
+            Ok(resolved) => CommandResult::Ok(Some(resolved)),
+            Err(result) => result,
+        },
+        Some("bcparse") => match resolve_request(service, command, server) {
+            Ok(resolved) => {
+                server.broadcast(&Component::text(resolved));
+                CommandResult::Ok(None)
             }
-            let resolved = service.resolve(&ServerSnapshot::default(), None, &text);
-            CommandResult::Ok(Some(resolved))
-        }
+            Err(result) => result,
+        },
         Some(other) => CommandResult::Usage(format!(
-            "unknown /papi subcommand '{other}' (expected list, info or parse)"
+            "unknown /papi subcommand '{other}' (expected list, info, parse, bcparse, reload, version or help)"
         )),
+    }
+}
+
+fn resolve_request(
+    service: &PapiService,
+    command: &CommandContext<'_>,
+    server: &mut dyn ServerContext,
+) -> Result<String, CommandResult> {
+    let mut args = command.args.get(1..).unwrap_or_default();
+    if args.is_empty() {
+        return Err(usage_for());
+    }
+
+    let mut target = command.actor.player_id();
+    if let Some(first) = args.first() {
+        if first.eq_ignore_ascii_case("--null") {
+            target = None;
+            args = &args[1..];
+        } else if first.eq_ignore_ascii_case("me") {
+            target = command.actor.player_id();
+            args = &args[1..];
+        } else if args.len() > 1
+            && let Some(id) = server.player_by_name(first)
+        {
+            target = Some(id);
+            args = &args[1..];
+        }
+    }
+
+    if args.is_empty() {
+        return Err(usage_for());
+    }
+
+    let text = args.join(" ");
+    let server_snapshot = server_snapshot(server);
+    let player = target.and_then(|id| player_snapshot(server, id));
+
+    Ok(service.resolve(&server_snapshot, player.as_ref(), &text))
+}
+
+fn usage_for() -> CommandResult {
+    CommandResult::Usage("/papi <parse|bcparse> [player|me|--null] <text>".to_owned())
+}
+
+fn server_snapshot(server: &dyn ServerContext) -> ServerSnapshot {
+    let mut snapshot = ServerSnapshot {
+        name: SERVER_NAME.to_owned(),
+        variant: SERVER_VARIANT.to_owned(),
+        online: server.online_players().len(),
+        ..ServerSnapshot::default()
+    };
+
+    if let Some(status) = server.services().get::<ServerStatus>() {
+        snapshot.tps = status.tps;
+        snapshot.max_players = usize::try_from(status.max_players).unwrap_or(snapshot.max_players);
+    }
+
+    snapshot
+}
+
+fn player_snapshot(server: &mut dyn ServerContext, id: SdkPlayerId) -> Option<PlayerSnapshot> {
+    let mut snapshot = None;
+    server.with_player(id, &mut |player| {
+        snapshot = Some(project_player(player));
+    });
+    snapshot
+}
+
+fn project_player(player: &dyn Player) -> PlayerSnapshot {
+    let location = player.location();
+    let world = location.world.as_str().to_owned();
+    let max_health = player
+        .attribute(Attribute::MaxHealth)
+        .map_or(MAX_HEALTH_FALLBACK, |instance| instance.value());
+
+    PlayerSnapshot {
+        id: player.id().as_u128(),
+        name: player.name().to_owned(),
+        display_name: player
+            .player_list_name()
+            .map(Component::to_plain_text)
+            .unwrap_or_else(|| player.name().to_owned()),
+        uuid: player.id().to_string(),
+        online: player.is_online(),
+        has_played_before: true,
+        op: player.is_op(),
+        server: SERVER_NAME.to_owned(),
+        world: world.clone(),
+        position: Position {
+            world,
+            x: location.x,
+            y: location.y,
+            z: location.z,
+            yaw: location.yaw,
+            pitch: location.pitch,
+        },
+        gamemode: player.game_mode().as_str().to_owned(),
+        health: f64::from(player.health()),
+        max_health,
+        food_level: i32::from(player.food_level()),
+        level: i32::try_from(player.exp_level()).unwrap_or(i32::MAX),
+        exp: f64::from(player.exp_progress()),
+        total_exp: i64::from(player.total_experience()),
+        ping_ms: i32::try_from(player.ping_ms()).unwrap_or(i32::MAX),
+        allow_flight: player.allow_flight(),
+        fly_speed: player.fly_speed(),
+        walk_speed: player.walk_speed(),
+        ..PlayerSnapshot::default()
     }
 }
 
@@ -179,4 +335,18 @@ fn list_expansions(service: &PapiService) -> String {
         identifiers.len(),
         identifiers.join(", ")
     )
+}
+
+fn help_text() -> String {
+    [
+        "sunrise-papi commands:",
+        "/papi list - list registered expansions",
+        "/papi info <identifier> - show expansion details",
+        "/papi parse [player|me|--null] <text> - resolve percent placeholders",
+        "/papi bcparse [player|me|--null] <text> - broadcast resolved percent placeholders",
+        "/papi reload - rebuild built-in expansions",
+        "/papi version - show plugin and SDK versions",
+        "/papi help - show this help",
+    ]
+    .join("\n")
 }
