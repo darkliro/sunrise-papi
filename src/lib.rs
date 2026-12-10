@@ -22,7 +22,10 @@ pub mod engine;
 pub mod expansions;
 pub mod parser;
 pub mod registry;
+pub mod sdk_plugin;
 pub mod timefmt;
+
+pub use sdk_plugin::PapiPlugin;
 
 /// Unique player identifier (128-bit UUID, same convention as `sunrise-tab` and `sunrise-essentials`).
 pub type PlayerId = u128;
