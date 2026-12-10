@@ -5,9 +5,9 @@ use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use sunrise_plugin_sdk::plugin::ServiceRegistry;
 use sunrise_plugin_sdk::prelude::{
-    ArgSpec, ArgumentType, Attribute, CURRENT_API_VERSION, CommandContext, CommandResult,
-    CommandSpec, Component, Player, PlayerId as SdkPlayerId, Plugin, PluginContext, PluginMeta,
-    SdkResult, ServerContext, ServerStatus,
+    ApiVersion, ArgSpec, ArgumentType, Attribute, CURRENT_API_VERSION, CommandContext,
+    CommandResult, CommandSpec, Component, Player, PlayerId as SdkPlayerId, Plugin, PluginContext,
+    PluginMeta, SdkResult, ServerContext, ServerStatus,
 };
 use sunrise_plugin_sdk::world_services::PlaceholderResolver;
 
@@ -174,7 +174,8 @@ impl PapiPlugin {
 
     pub fn new() -> Self {
         Self {
-            meta: PluginMeta::new(Self::NAME, env!("CARGO_PKG_VERSION")),
+            meta: PluginMeta::new(Self::NAME, env!("CARGO_PKG_VERSION"))
+                .with_api_version(ApiVersion::new(3, 5)),
             service: Arc::new(PapiService::new()),
         }
     }
