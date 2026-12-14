@@ -175,7 +175,7 @@ impl PapiPlugin {
     pub fn new() -> Self {
         Self {
             meta: PluginMeta::new(Self::NAME, env!("CARGO_PKG_VERSION"))
-                .with_api_version(ApiVersion::new(5, 0)),
+                .with_api_version(ApiVersion::new(6, 0)),
             service: Arc::new(PapiService::new()),
         }
     }
