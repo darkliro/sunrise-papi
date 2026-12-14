@@ -1,4 +1,4 @@
-//! End-to-end lifecycle test for `sunrise-papi` as an SDK v4.1.0 plugin.
+//! End-to-end lifecycle test for `sunrise-papi` as an SDK v5.0 plugin.
 
 use std::sync::Arc;
 
@@ -43,7 +43,7 @@ fn player_actor(id: PlayerId, name: &str) -> CommandActor {
 #[test]
 fn papi_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
     let plugin = PapiPlugin::new();
-    assert_eq!(plugin.meta().api_version, Some(ApiVersion::new(4, 1)));
+    assert_eq!(plugin.meta().api_version, Some(ApiVersion::new(5, 0)));
 
     let mut manager = PluginManager::new();
     manager.register(Box::new(plugin))?;
@@ -74,7 +74,7 @@ fn papi_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
 
     let version = console_message(&mut host, "/papi version");
     assert!(version.contains("sunrise-papi"), "{version}");
-    assert!(version.contains("sunrise-plugin-sdk 4.1"), "{version}");
+    assert!(version.contains("sunrise-plugin-sdk 5.0"), "{version}");
 
     let help = console_message(&mut host, "/papi help");
     assert!(help.contains("/papi reload"), "{help}");
