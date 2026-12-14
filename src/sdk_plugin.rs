@@ -1,4 +1,4 @@
-//! `sunrise-plugin-sdk` v3.3.0 host binding for the placeholder engine.
+//! `sunrise-plugin-sdk` v4.1.0 host binding for the placeholder engine.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock, RwLockReadGuard};
@@ -175,7 +175,7 @@ impl PapiPlugin {
     pub fn new() -> Self {
         Self {
             meta: PluginMeta::new(Self::NAME, env!("CARGO_PKG_VERSION"))
-                .with_api_version(ApiVersion::new(3, 5)),
+                .with_api_version(ApiVersion::new(4, 1)),
             service: Arc::new(PapiService::new()),
         }
     }

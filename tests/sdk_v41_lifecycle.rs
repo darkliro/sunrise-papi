@@ -1,4 +1,4 @@
-//! End-to-end lifecycle test for `sunrise-papi` as an SDK v3.3.0 plugin.
+//! End-to-end lifecycle test for `sunrise-papi` as an SDK v4.1.0 plugin.
 
 use std::sync::Arc;
 
@@ -7,10 +7,10 @@ use sunrise_plugin_sdk::actor::{CommandActor, VecMessageSink};
 use sunrise_plugin_sdk::error::SdkResult;
 use sunrise_plugin_sdk::identity::{PlayerId, PlayerRef};
 use sunrise_plugin_sdk::live_host::LiveServerHost;
-use sunrise_plugin_sdk::manager::{PluginManager, PluginState};
+use sunrise_plugin_sdk::manager::{Plugin, PluginManager, PluginState};
 use sunrise_plugin_sdk::player::MockPlayer;
 use sunrise_plugin_sdk::plugin::CommandResult;
-use sunrise_plugin_sdk::prelude::{Component, Location, ServerStatus, WorldId};
+use sunrise_plugin_sdk::prelude::{ApiVersion, Component, Location, ServerStatus, WorldId};
 
 fn dispatch(
     host: &mut LiveServerHost,
@@ -42,8 +42,11 @@ fn player_actor(id: PlayerId, name: &str) -> CommandActor {
 
 #[test]
 fn papi_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
+    let plugin = PapiPlugin::new();
+    assert_eq!(plugin.meta().api_version, Some(ApiVersion::new(4, 1)));
+
     let mut manager = PluginManager::new();
-    manager.register(Box::new(PapiPlugin::new()))?;
+    manager.register(Box::new(plugin))?;
 
     let mut host = LiveServerHost::new();
     assert_eq!(manager.enable_all(&mut host)?, vec![PapiPlugin::NAME]);
@@ -71,7 +74,7 @@ fn papi_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
 
     let version = console_message(&mut host, "/papi version");
     assert!(version.contains("sunrise-papi"), "{version}");
-    assert!(version.contains("sunrise-plugin-sdk 3."), "{version}");
+    assert!(version.contains("sunrise-plugin-sdk 4.1"), "{version}");
 
     let help = console_message(&mut host, "/papi help");
     assert!(help.contains("/papi reload"), "{help}");
