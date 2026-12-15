@@ -8,6 +8,6 @@ description = "First-party, modular PlaceholderAPI-parity placeholder engine for
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-sunrise-plugin-sdk = { path = "../sunrise-plugin-sdk", version = "7.0.0", features = ["serde"] }
+sunrise-plugin-sdk = { path = "../sunrise-plugin-sdk", version = "8.0.0", features = ["serde"] }
 thiserror = "2"
 toml = "1"
