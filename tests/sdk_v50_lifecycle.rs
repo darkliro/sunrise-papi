@@ -43,7 +43,7 @@ fn player_actor(id: PlayerId, name: &str) -> CommandActor {
 #[test]
 fn papi_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
     let plugin = PapiPlugin::new();
-    assert_eq!(plugin.meta().api_version, Some(ApiVersion::new(5, 0)));
+    assert_eq!(plugin.meta().api_version, Some(ApiVersion::new(8, 0)));
 
     let mut manager = PluginManager::new();
     manager.register(Box::new(plugin))?;
@@ -74,7 +74,7 @@ fn papi_plugin_boots_serves_commands_and_tears_down() -> SdkResult<()> {
 
     let version = console_message(&mut host, "/papi version");
     assert!(version.contains("sunrise-papi"), "{version}");
-    assert!(version.contains("sunrise-plugin-sdk 5.0"), "{version}");
+    assert!(version.contains("sunrise-plugin-sdk 8.0"), "{version}");
 
     let help = console_message(&mut host, "/papi help");
     assert!(help.contains("/papi reload"), "{help}");
@@ -293,5 +293,141 @@ fn discovers_sdk_services_and_publishes_placeholder_resolver() -> SdkResult<()> 
         resolver.resolve(Some(PlayerId::new(7)), "%player_uuid%"),
         "00000000-0000-0000-0000-000000000007"
     );
+    Ok(())
+}
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "sunrise-papi-{name}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn papi_resolver_uses_live_server_and_player_snapshots() -> SdkResult<()> {
+    use sunrise_plugin_sdk::event::dispatch_event_observe;
+    use sunrise_plugin_sdk::events::player::PlayerJoinEvent;
+    use sunrise_plugin_sdk::world_services::PlaceholderResolver;
+
+    let dir = temp_dir("live");
+    let mut manager = PluginManager::new();
+    manager.register(Box::new(PapiPlugin::new()))?;
+    let mut host = LiveServerHost::new();
+    host.server_mut().set_data_dir(&dir);
+
+    let world = WorldId::new("world")?;
+    let nether = WorldId::new("nether")?;
+    let steve = PlayerId::from_bytes([3; 16]);
+    let alex = PlayerId::from_bytes([4; 16]);
+    let dana = PlayerId::from_bytes([5; 16]);
+    host.server_mut().add_player(MockPlayer::new(
+        steve,
+        "Steve",
+        Location::at(world.clone(), 1.0, 64.0, 2.0),
+    ));
+    host.server_mut().add_player(MockPlayer::new(
+        alex,
+        "Alex",
+        Location::at(world, 3.0, 70.0, 4.0),
+    ));
+    let owner = host.service_owner("papi-tests");
+    host.services_mut().register(
+        owner,
+        Arc::new(ServerStatus {
+            tps: [20.0, 20.0, 20.0],
+            mspt: 5.0,
+            max_players: 100,
+            online_players: 2,
+            motd: Component::text("Sunrise"),
+        }),
+    )?;
+
+    manager.enable_all(&mut host)?;
+    let resolver = host.services().require::<Arc<dyn PlaceholderResolver>>()?;
+
+    assert_eq!(resolver.resolve(Some(steve), "%player_name%"), "Steve");
+    assert_eq!(resolver.resolve(Some(steve), "%player_world%"), "world");
+    assert_eq!(resolver.resolve(None, "%server_online%"), "2");
+    assert_eq!(resolver.resolve(None, "%server_max_players%"), "100");
+    assert_eq!(
+        resolver.resolve(Some(steve), "%player_uuid%"),
+        steve.to_string()
+    );
+
+    host.server_mut().add_player(MockPlayer::new(
+        dana,
+        "Dana",
+        Location::at(nether, 0.0, 64.0, 0.0),
+    ));
+    let mut join = PlayerJoinEvent {
+        player: dana,
+        join_message: None,
+    };
+    dispatch_event_observe(&mut host, &mut join)?;
+    assert_eq!(resolver.resolve(None, "%server_online%"), "3");
+    assert_eq!(resolver.resolve(Some(dana), "%player_name%"), "Dana");
+    assert_eq!(resolver.resolve(Some(dana), "%player_world%"), "nether");
+
+    manager.disable_all(&mut host)?;
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn papi_persists_config_and_reloads_it_from_disk() -> SdkResult<()> {
+    use sunrise_papi::PapiConfig;
+
+    let dir = temp_dir("config");
+    let mut manager = PluginManager::new();
+    manager.register(Box::new(PapiPlugin::new()))?;
+    let mut host = LiveServerHost::new();
+    host.server_mut().set_data_dir(&dir);
+    manager.enable_all(&mut host)?;
+
+    let path = dir.join("sunrise-papi").join("config.toml");
+    assert!(
+        path.is_file(),
+        "default config was not written to {}",
+        path.display()
+    );
+    let service = host.services().require::<PapiService>()?;
+    let mut custom = (*service.config()).clone();
+    custom.cloud_sorting = "author".to_string();
+    custom.debug = true;
+    custom.boolean_true = "yes".to_string();
+    std::fs::write(&path, custom.to_toml_string().unwrap()).unwrap();
+
+    let reload = console_message(&mut host, "/papi reload");
+    assert!(reload.contains("reloaded"), "{reload}");
+    let reloaded = host.services().require::<PapiService>()?.config();
+    assert_eq!(reloaded.cloud_sorting, "author");
+    assert!(reloaded.debug);
+    assert_eq!(reloaded.boolean_true, "yes");
+
+    let service = host.services().require::<PapiService>()?;
+    let updated = service
+        .update_config(|config| {
+            config.boolean_false = "off".to_string();
+        })
+        .unwrap();
+    assert_eq!(updated.boolean_false, "off");
+    assert_eq!(PapiConfig::load(&path).unwrap().boolean_false, "off");
+
+    manager.disable_all(&mut host)?;
+    manager.enable_all(&mut host)?;
+    let rebooted = host.services().require::<PapiService>()?.config();
+    assert_eq!(rebooted.cloud_sorting, "author");
+    assert!(rebooted.debug);
+    assert_eq!(rebooted.boolean_true, "yes");
+    assert_eq!(rebooted.boolean_false, "off");
+
+    manager.disable_all(&mut host)?;
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

@@ -1,13 +1,20 @@
-//! `sunrise-plugin-sdk` v7.0.0 host binding for the placeholder engine.
+//! `sunrise-plugin-sdk` v8.1.2 host binding for the placeholder engine.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, RwLock, RwLockReadGuard};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use sunrise_plugin_sdk::events::player::{
+    PlayerChangedWorldEvent, PlayerDeathEvent, PlayerGameModeChangeEvent, PlayerJoinEvent,
+    PlayerLevelChangeEvent, PlayerMoveEvent, PlayerQuitEvent, PlayerRespawnEvent,
+    PlayerTeleportEvent, PlayerToggleFlightEvent, PlayerToggleSneakEvent,
+    PlayerToggleSprintEvent,
+};
 use sunrise_plugin_sdk::plugin::ServiceRegistry;
 use sunrise_plugin_sdk::prelude::{
     ApiVersion, ArgSpec, ArgumentType, Attribute, CURRENT_API_VERSION, CommandContext,
-    CommandResult, CommandSpec, Component, Player, PlayerId as SdkPlayerId, Plugin, PluginContext,
-    PluginMeta, SdkResult, ServerContext, ServerStatus,
+    CommandResult, CommandSpec, Component, EventPriority, Player, PlayerId as SdkPlayerId, Plugin,
+    PluginContext, PluginMeta, SdkResult, ServerContext, ServerStatus,
 };
 use sunrise_plugin_sdk::world_services::PlaceholderResolver;
 
@@ -15,7 +22,9 @@ use crate::bridge::SdkEconomyProvider;
 use crate::engine::PlaceholderEngine;
 use crate::expansions::{BuiltinProviders, register_builtins};
 use crate::registry::PapiRegistry;
-use crate::{PapiConfig, PlayerSnapshot, Position, RegistrationContext, ServerSnapshot};
+use crate::{
+    PapiConfig, PapiError, PlayerSnapshot, Position, RegistrationContext, ServerSnapshot,
+};
 
 const SERVER_NAME: &str = "Sunrise";
 const SERVER_VARIANT: &str = "sunrise";
@@ -26,10 +35,18 @@ struct ServiceState {
     engine: Arc<PlaceholderEngine>,
 }
 
+#[derive(Default)]
+struct LiveState {
+    server: ServerSnapshot,
+    players: BTreeMap<u128, PlayerSnapshot>,
+}
+
 /// Expansion registry, configuration and resolution engine installed as a shared service.
 pub struct PapiService {
     registry: Arc<PapiRegistry>,
     state: RwLock<ServiceState>,
+    config_path: RwLock<Option<PathBuf>>,
+    live: RwLock<LiveState>,
 }
 
 impl Default for PapiService {
@@ -41,10 +58,13 @@ impl Default for PapiService {
 impl PapiService {
     pub fn new() -> Self {
         let registry = Arc::new(PapiRegistry::new());
-        let (config, engine) = build_state(&registry, BuiltinProviders::default());
+        let (config, engine) =
+            build_state(&registry, BuiltinProviders::default(), PapiConfig::default());
         Self {
             registry,
             state: RwLock::new(ServiceState { config, engine }),
+            config_path: RwLock::new(None),
+            live: RwLock::new(LiveState::default()),
         }
     }
 
@@ -56,6 +76,39 @@ impl PapiService {
         Arc::clone(&self.read_state().config)
     }
 
+    /// Binds this service to its plugin data directory and persists `<dir>/config.toml`.
+    pub fn set_data_dir(&self, dir: impl AsRef<Path>) {
+        *self.write_config_path() = Some(dir.as_ref().join("config.toml"));
+    }
+
+    pub fn config_path(&self) -> Option<PathBuf> {
+        self.read_config_path().clone()
+    }
+
+    pub fn save_config(&self) -> Result<(), PapiError> {
+        let config = self.config();
+        self.write_config(&config)
+    }
+
+    /// Applies a config mutation, rebuilds the engine and persists the result.
+    pub fn update_config(
+        &self,
+        update: impl FnOnce(&mut PapiConfig),
+    ) -> Result<Arc<PapiConfig>, PapiError> {
+        let mut next = (*self.config()).clone();
+        update(&mut next);
+        self.write_config(&next)?;
+        let next = Arc::new(next);
+        let engine = Arc::new(PlaceholderEngine::new(
+            Arc::clone(&self.registry),
+            Arc::clone(&next),
+        ));
+        let mut state = self.write_state();
+        state.config = Arc::clone(&next);
+        state.engine = engine;
+        Ok(next)
+    }
+
     fn read_state(&self) -> RwLockReadGuard<'_, ServiceState> {
         match self.state.read() {
             Ok(guard) => guard,
@@ -63,7 +116,78 @@ impl PapiService {
         }
     }
 
-    /// Resolve percent placeholders with the shared engine.
+    fn write_state(&self) -> RwLockWriteGuard<'_, ServiceState> {
+        match self.state.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn read_config_path(&self) -> RwLockReadGuard<'_, Option<PathBuf>> {
+        match self.config_path.read() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn write_config_path(&self) -> RwLockWriteGuard<'_, Option<PathBuf>> {
+        match self.config_path.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn read_live(&self) -> RwLockReadGuard<'_, LiveState> {
+        match self.live.read() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn write_live(&self) -> RwLockWriteGuard<'_, LiveState> {
+        match self.live.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn write_config(&self, config: &PapiConfig) -> Result<(), PapiError> {
+        let Some(path) = self.config_path() else {
+            return Ok(());
+        };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                PapiError::Config(format!("failed to create {}: {error}", parent.display()))
+            })?;
+        }
+        let encoded = config.to_toml_string()?;
+        std::fs::write(&path, encoded).map_err(|error| {
+            PapiError::Config(format!("failed to write {}: {error}", path.display()))
+        })
+    }
+
+    fn read_persisted_config(&self) -> (PapiConfig, bool) {
+        let Some(path) = self.config_path() else {
+            return (PapiConfig::default(), false);
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => (
+                PapiConfig::from_toml_str(&text).unwrap_or_default(),
+                false,
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (PapiConfig::default(), true)
+            }
+            Err(_) => (PapiConfig::default(), false),
+        }
+    }
+
+    /// Refreshes the cached server and online-player snapshots from the live host.
+    pub fn refresh_live(&self, server: &mut dyn ServerContext) {
+        let live = capture_live(server);
+        *self.write_live() = live;
+    }
+
     pub fn resolve(
         &self,
         server: &ServerSnapshot,
@@ -75,6 +199,20 @@ impl PapiService {
             .set_placeholders(server, player, text)
     }
 
+    fn resolve_live(&self, player: Option<SdkPlayerId>, text: &str) -> String {
+        let (server, snapshot) = {
+            let live = self.read_live();
+            let snapshot = player.map(|id| {
+                live.players
+                    .get(&id.as_u128())
+                    .cloned()
+                    .unwrap_or_else(|| player_snapshot_from_id(id))
+            });
+            (live.server.clone(), snapshot)
+        };
+        self.resolve(&server, snapshot.as_ref(), text)
+    }
+
     /// Rebuild the built-in expansions and engine; returns how many are registered.
     pub fn reload(&self) -> usize {
         self.reload_with_providers(BuiltinProviders::default())
@@ -83,11 +221,12 @@ impl PapiService {
     /// Rebuild using providers discovered from the host service registry.
     pub fn reload_with_providers(&self, providers: BuiltinProviders) -> usize {
         self.registry.unregister_all_non_persistent();
-        let (config, engine) = build_state(&self.registry, providers);
-        let mut state = match self.state.write() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let (stored, missing) = self.read_persisted_config();
+        let (config, engine) = build_state(&self.registry, providers, stored);
+        if missing {
+            let _ = self.write_config(&config);
+        }
+        let mut state = self.write_state();
         *state = ServiceState { config, engine };
         self.registry.identifiers().len()
     }
@@ -111,10 +250,28 @@ struct PapiResolver {
 
 impl PlaceholderResolver for PapiResolver {
     fn resolve(&self, player: Option<SdkPlayerId>, input: &str) -> String {
-        let server = ServerSnapshot::default();
-        let snapshot = player.map(player_snapshot_from_id);
-        self.service.resolve(&server, snapshot.as_ref(), input)
+        self.service.resolve_live(player, input)
     }
+}
+
+fn capture_live(server: &mut dyn ServerContext) -> LiveState {
+    let snapshot = server_snapshot(server);
+    let online = server.online_players();
+    let mut players = BTreeMap::new();
+    for entry in online {
+        let mut projected = None;
+        server.with_player(entry.id, &mut |player| {
+            projected = Some(project_player(player));
+        });
+        let snapshot = projected.unwrap_or_else(|| {
+            let mut fallback = player_snapshot_from_id(entry.id);
+            fallback.name = entry.name.clone();
+            fallback.display_name = entry.name;
+            fallback
+        });
+        players.insert(entry.id.as_u128(), snapshot);
+    }
+    LiveState { server: snapshot, players }
 }
 
 fn player_snapshot_from_id(id: SdkPlayerId) -> PlayerSnapshot {
@@ -141,8 +298,8 @@ fn canonical_uuid(raw: u128) -> String {
 fn build_state(
     registry: &Arc<PapiRegistry>,
     providers: BuiltinProviders,
+    mut config: PapiConfig,
 ) -> (Arc<PapiConfig>, Arc<PlaceholderEngine>) {
-    let mut config = PapiConfig::default();
     let enabled = BTreeSet::new();
     let context = RegistrationContext {
         enabled_plugins: &enabled,
@@ -196,8 +353,10 @@ impl Plugin for PapiPlugin {
             self.service = Arc::new(PapiService::new());
         }
         ctx.register_service(Arc::clone(&self.service))?;
+        self.service.set_data_dir(ctx.data_dir());
         let providers = providers_from(ctx.server().services());
         self.service.reload_with_providers(providers);
+        self.service.refresh_live(ctx.server());
         let resolver: Arc<dyn PlaceholderResolver> = Arc::new(PapiResolver {
             service: Arc::clone(&self.service),
         });
@@ -207,6 +366,7 @@ impl Plugin for PapiPlugin {
                 &format!("placeholder resolver service not registered: {error}"),
             );
         }
+        subscribe_live_events(ctx, Arc::clone(&self.service));
         register_commands(ctx, Arc::clone(&self.service))
     }
 
@@ -214,6 +374,30 @@ impl Plugin for PapiPlugin {
         self.service.registry().unregister_all_non_persistent();
         Ok(())
     }
+}
+
+fn subscribe_live_events(ctx: &mut PluginContext<'_>, service: Arc<PapiService>) {
+    macro_rules! live_event {
+        ($event:ty) => {{
+            let service = Arc::clone(&service);
+            let _ = ctx.subscribe::<$event>(EventPriority::Normal, move |_event, server| {
+                service.refresh_live(server);
+            });
+        }};
+    }
+
+    live_event!(PlayerJoinEvent);
+    live_event!(PlayerQuitEvent);
+    live_event!(PlayerMoveEvent);
+    live_event!(PlayerTeleportEvent);
+    live_event!(PlayerRespawnEvent);
+    live_event!(PlayerChangedWorldEvent);
+    live_event!(PlayerGameModeChangeEvent);
+    live_event!(PlayerDeathEvent);
+    live_event!(PlayerToggleSneakEvent);
+    live_event!(PlayerToggleSprintEvent);
+    live_event!(PlayerToggleFlightEvent);
+    live_event!(PlayerLevelChangeEvent);
 }
 
 fn register_commands(ctx: &mut PluginContext<'_>, service: Arc<PapiService>) -> SdkResult<()> {
@@ -248,10 +432,11 @@ fn handle_command(
             CURRENT_API_VERSION.major,
             CURRENT_API_VERSION.minor,
         ))),
-        Some("reload") => CommandResult::Ok(Some(format!(
-            "sunrise-papi: reloaded {} expansions",
-            service.reload_with_providers(providers_from(server.services()))
-        ))),
+        Some("reload") => {
+            service.refresh_live(server);
+            let count = service.reload_with_providers(providers_from(server.services()));
+            CommandResult::Ok(Some(format!("sunrise-papi: reloaded {count} expansions")))
+        }
         Some("info") => {
             let Some(identifier) = command.args.get(1) else {
                 return CommandResult::Usage("/papi info <identifier>".to_owned());
@@ -316,6 +501,7 @@ fn resolve_request(
     }
 
     let text = args.join(" ");
+    service.refresh_live(server);
     let server_snapshot = server_snapshot(server);
     let player = target.and_then(|id| player_snapshot(server, id));
 
@@ -379,7 +565,7 @@ fn project_player(player: &dyn Player) -> PlayerSnapshot {
             pitch: location.pitch,
         },
         gamemode: player.game_mode().as_str().to_owned(),
-        health: f64::from(player.health()),
+        health: player.health(),
         max_health,
         food_level: i32::from(player.food_level()),
         level: i32::try_from(player.exp_level()).unwrap_or(i32::MAX),
@@ -389,6 +575,9 @@ fn project_player(player: &dyn Player) -> PlayerSnapshot {
         allow_flight: player.allow_flight(),
         fly_speed: player.fly_speed(),
         walk_speed: player.walk_speed(),
+        is_flying: player.is_flying(),
+        sneaking: player.is_sneaking(),
+        locale: player.locale().to_owned(),
         ..PlayerSnapshot::default()
     }
 }
