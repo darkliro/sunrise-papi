@@ -28,7 +28,7 @@ A clean-room, modular PlaceholderAPI-compatible placeholder engine for Sunrise s
 - Built against `sunrise-plugin-sdk` 8.1.2 (API 8.0).
 '''
 authors = ["darkliro"]
-license = "MIT"
+license = "PolyForm-Shield-1.0.0"
 homepage = "https://github.com/darkliro/sunrise-papi"
 issues = "https://github.com/darkliro/sunrise-papi/issues"
 icon = "icon.png"
