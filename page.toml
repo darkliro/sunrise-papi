@@ -1,0 +1,39 @@
+name = "Sunrise PAPI"
+summary = "Clean-room PlaceholderAPI-compatible placeholder engine for Sunrise servers."
+description = '''
+# Sunrise PAPI
+
+A clean-room, modular PlaceholderAPI-compatible placeholder engine for Sunrise servers, built against `sunrise-plugin-sdk` 8.1.2, with zero upstream Java code.
+
+## Features
+
+- Built-in `player` and `server` expansions plus provider-backed `vault`, `essentials` and `tab` expansions.
+- Percent (`%identifier_params%`) and bracket (`{identifier_params}`) closures with relational placeholders, nesting budgets and case-insensitive identifiers.
+- Host plugin binding (`PapiPlugin`) exposing the shared `PapiService`, a `PlaceholderResolver` service for peer plugins and `/papi` commands.
+- Live snapshots of server and online-player state captured on enable, reload, commands and player lifecycle events.
+- Configuration persisted in `<data_dir>/config.toml`; `/papi reload` reloads the file and `PapiService::update_config`/`save_config` write changes back.
+
+## Commands
+
+- `/papi list` — list registered placeholder expansions.
+- `/papi info <expansion>` — show expansion details.
+- `/papi parse <player> <text>` — parse placeholders for a player.
+- `/papi bcparse <text>` — broadcast a parsed placeholder string.
+- `/papi reload` — reload configuration.
+- `/papi version` / `/papi help` — show version or usage.
+
+## Requirements
+
+- Sunrise server with plugin API 0.2.
+- Built against `sunrise-plugin-sdk` 8.1.2 (API 8.0).
+'''
+authors = ["darkliro"]
+license = "MIT"
+homepage = "https://github.com/darkliro/sunrise-papi"
+issues = "https://github.com/darkliro/sunrise-papi/issues"
+icon = "icon.png"
+categories = ["library", "utility"]
+
+[[screenshots]]
+path = "overview.png"
+caption = "Sunrise PAPI overview"
