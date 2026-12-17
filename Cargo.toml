@@ -4,10 +4,13 @@ version = "0.1.0"
 edition = "2024"
 license = "PolyForm-Shield-1.0.0"
 rust-version = "1.95"
-description = "First-party, modular PlaceholderAPI-parity placeholder engine for Sunrise servers"
+description = "First-party, modular PlaceholderAPI-compatible placeholder engine for Sunrise servers"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-sunrise-plugin-sdk = { path = "../sunrise-plugin-sdk", version = "8.1.2", features = ["serde"] }
+sunrise-plugin-sdk = { git = "https://github.com/darkliro/sunrise-plugin-sdk", tag = "v8.1.2", features = ["serde"] }
 thiserror = "2"
 toml = "1"
