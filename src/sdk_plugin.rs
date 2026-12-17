@@ -7,8 +7,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use sunrise_plugin_sdk::events::player::{
     PlayerChangedWorldEvent, PlayerDeathEvent, PlayerGameModeChangeEvent, PlayerJoinEvent,
     PlayerLevelChangeEvent, PlayerMoveEvent, PlayerQuitEvent, PlayerRespawnEvent,
-    PlayerTeleportEvent, PlayerToggleFlightEvent, PlayerToggleSneakEvent,
-    PlayerToggleSprintEvent,
+    PlayerTeleportEvent, PlayerToggleFlightEvent, PlayerToggleSneakEvent, PlayerToggleSprintEvent,
 };
 use sunrise_plugin_sdk::plugin::ServiceRegistry;
 use sunrise_plugin_sdk::prelude::{
@@ -22,9 +21,7 @@ use crate::bridge::SdkEconomyProvider;
 use crate::engine::PlaceholderEngine;
 use crate::expansions::{BuiltinProviders, register_builtins};
 use crate::registry::PapiRegistry;
-use crate::{
-    PapiConfig, PapiError, PlayerSnapshot, Position, RegistrationContext, ServerSnapshot,
-};
+use crate::{PapiConfig, PapiError, PlayerSnapshot, Position, RegistrationContext, ServerSnapshot};
 
 const SERVER_NAME: &str = "Sunrise";
 const SERVER_VARIANT: &str = "sunrise";
@@ -58,8 +55,11 @@ impl Default for PapiService {
 impl PapiService {
     pub fn new() -> Self {
         let registry = Arc::new(PapiRegistry::new());
-        let (config, engine) =
-            build_state(&registry, BuiltinProviders::default(), PapiConfig::default());
+        let (config, engine) = build_state(
+            &registry,
+            BuiltinProviders::default(),
+            PapiConfig::default(),
+        );
         Self {
             registry,
             state: RwLock::new(ServiceState { config, engine }),
@@ -171,10 +171,7 @@ impl PapiService {
             return (PapiConfig::default(), false);
         };
         match std::fs::read_to_string(&path) {
-            Ok(text) => (
-                PapiConfig::from_toml_str(&text).unwrap_or_default(),
-                false,
-            ),
+            Ok(text) => (PapiConfig::from_toml_str(&text).unwrap_or_default(), false),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 (PapiConfig::default(), true)
             }
@@ -271,7 +268,10 @@ fn capture_live(server: &mut dyn ServerContext) -> LiveState {
         });
         players.insert(entry.id.as_u128(), snapshot);
     }
-    LiveState { server: snapshot, players }
+    LiveState {
+        server: snapshot,
+        players,
+    }
 }
 
 fn player_snapshot_from_id(id: SdkPlayerId) -> PlayerSnapshot {
